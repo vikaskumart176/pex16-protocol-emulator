@@ -18,6 +18,7 @@ jobs:
         run: |
           python3 tools/check_uart.py
           python3 tools/check_spi.py
+          python3 tools/check_i2c.py
 
       - name: Install iverilog
         run: sudo apt-get update && sudo apt-get install -y iverilog

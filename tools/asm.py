@@ -69,7 +69,7 @@ def encode_word(op, operand, dly=0, side=None, lineno=0):
 
 
 SUFFIX_RE = re.compile(
-    r"(?:\s+SIDE\s+(?P<side>[01]))?(?:\s*\[(?P<dly>\d+)\])?\s*$", re.IGNORECASE
+    r"(?:\s*\bSIDE\s+(?P<side>[01]))?(?:\s*\[(?P<dly>\d+)\])?\s*$", re.IGNORECASE
 )
 
 

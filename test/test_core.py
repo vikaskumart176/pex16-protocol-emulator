@@ -14,6 +14,7 @@ from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, RisingEdge, Timer
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
+from check_i2c import CFG, PERIOD, Slave  # noqa: E402
 from pexmodel import Pex16  # noqa: E402
 
 CLK_NS = 16.67  # 60 MHz
@@ -229,3 +230,51 @@ async def test_spi_against_model(dut):
 
     assert sck_edges >= 8, f"expected at least 8 SCK rising edges, saw {sck_edges}"
     dut._log.info(f"SPI lockstep OK, {sck_edges} SCK edges")
+
+
+@cocotb.test()
+async def test_i2c_against_model(dut):
+    """Run i2c_master.s in lockstep with a slave on the bus. This is the only
+    program that points side-set at DIRS."""
+    cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+    await reset(dut)
+
+    prog = load_hex("i2c_master.hex")
+    await load_program(dut, prog)
+    dut.core.cfg.value = CFG
+    dut.core.period.value = PERIOD
+    dut.pin_in.value = 3
+    await push_tx(dut, 0x5000)
+    await push_tx(dut, 0xA500)
+    await ClockCycles(dut.clk, 3)
+
+    model = Pex16(prog)
+    model.cfg, model.period = CFG, PERIOD
+    model.pin_in = 3
+    model.sync2 = [3, 3]
+    model.txf.push(0x5000)
+    model.txf.push(0xA500)
+
+    dut.run_req.value = 1
+    await ClockCycles(dut.clk, 1)
+    dut.run_req.value = 0
+    await ClockCycles(dut.clk, 1)
+    model.run()
+
+    slave = Slave()
+    for cyc in range(1200):
+        await RisingEdge(dut.clk)
+        await Timer(1, unit="ns")
+        model.step()
+        got = tuple(int(s.value) for s in (dut.pins, dut.dirs, dut.core.osr,
+                                           dut.core.isr, dut.core.x, dut.core.y))
+        exp = (model.pins, model.dirs, model.osr, model.isr, model.x, model.y)
+        assert got == exp, f"cycle {cyc}: rtl(pins,dirs,osr,isr,x,y)={got} model={exp}"
+
+        slave.step(slave.level(got[1] & ~got[0]))
+        bus = slave.level(got[1] & ~got[0])
+        dut.pin_in.value = bus
+        model.pin_in = bus
+
+    assert slave.events == ["START", 0x50, 0xA5, "STOP"], slave.events
+    assert list(model.rxf.q) == [0], "both bytes should have been ACKed"
