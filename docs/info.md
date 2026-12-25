@@ -19,6 +19,7 @@ Firmware so far:
 | `fw/spi_master.s` | 15 words | SPI master, mode 0, full duplex, SCK = clock / 6 |
 | `fw/i2c_master.s` | 30 words | I2C master, two-byte write with ACK readback |
 | `fw/ws2812.s` | 15 words | WS2812 addressable LEDs, about 790 kbit/s |
+| `fw/irig_b.s` | 27 words | IRIG-B time code, DC level shift, started by a PPS edge |
 
 The I2C program does not support reads, repeated START or clock stretching.
 
@@ -57,7 +58,7 @@ This sends the letter `A` over UART at 115200 baud from `uio[0]`, with a 60 MHz 
 
 Each further word pushed with `0x07` sends another character.
 
-The UART receive, SPI and I2C programs also need `CFG` set before running: `0x0041` for UART receive, `0x00A9` for SPI and `0x0039` for I2C.
+The UART receive, SPI, I2C and IRIG-B programs also need `CFG` set before running: `0x0041` for UART receive, `0x00A9` for SPI, `0x0039` for I2C and `0x0021` for IRIG-B.
 
 To run the simulations, use `make -B` in `test/`, and `make -B -f Makefile.core` for the comparison against the model.
 

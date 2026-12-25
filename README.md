@@ -18,7 +18,7 @@ is a program, loaded over SPI after fabrication.
 | Assembler (`tools/asm.py`) | **done** |
 | Cycle-accurate golden model (`tools/pexmodel.py`) | **done** |
 | Engine, host loader and top level RTL | **done** |
-| RTL vs golden model, compared every clock | **done**, 7/7 core tests pass |
+| RTL vs golden model, compared every clock | **done**, 8/8 core tests pass |
 | Top level, driven only through the chip's pins | **done**, 5/5 tests pass |
 | Hardening | an earlier 64-word build passed layout and Tiny Tapeout precheck; the 128-word build is in progress |
 
@@ -29,10 +29,12 @@ is a program, loaded over SPI after fabrication.
 | SPI master, mode 0 | `fw/spi_master.s` | 15 | 10 MHz SCK |
 | I²C master | `fw/i2c_master.s` | 30 | two-byte writes; no reads, repeated START or clock stretching |
 | WS2812 LEDs | `fw/ws2812.s` | 15 | |
+| IRIG-B time code | `fw/irig_b.s` | 27 | locks to PPS at the start, then runs on the chip clock |
 
-WS2812 was added after the RTL was finished, as a test of the idea. It has no
-clock line and encodes each bit as a pulse width, unlike anything the engine was
-designed around, and it needed no hardware change.
+WS2812 and IRIG-B were added after the RTL was finished, as a test of the idea.
+Both encode data as pulse widths with no clock line, unlike anything the engine
+was designed around, and their bit rates are 7900 times apart. Neither needed a
+hardware change.
 
 ## What is already proven
 

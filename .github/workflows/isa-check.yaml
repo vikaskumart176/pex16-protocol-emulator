@@ -21,6 +21,7 @@ jobs:
           python3 tools/check_i2c.py
           python3 tools/check_uart_rx.py
           python3 tools/check_ws2812.py
+          python3 tools/check_irig_b.py
 
       - name: Install iverilog
         run: sudo apt-get update && sudo apt-get install -y iverilog

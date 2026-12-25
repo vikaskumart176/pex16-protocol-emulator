@@ -14,6 +14,7 @@ from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, RisingEdge, Timer
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
+import check_irig_b  # noqa: E402
 import check_uart_rx  # noqa: E402
 import check_ws2812  # noqa: E402
 from check_i2c import CFG, PERIOD, Slave  # noqa: E402
@@ -362,3 +363,47 @@ async def test_ws2812_against_model(dut):
 
     bits = [int(high > 500) for high, _ in check_ws2812.pulses(trace)]
     assert int("".join(map(str, bits)), 2) == words[0] << 16 | words[1]
+
+
+@cocotb.test()
+async def test_irig_b_against_model(dut):
+    """Ten IRIG-B symbols in lockstep, started by a PPS edge."""
+    cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+    await reset(dut)
+
+    prog = load_hex("irig_b.hex")
+    await load_program(dut, prog)
+    period = 20
+    dut.core.cfg.value = check_irig_b.CFG
+    dut.core.period.value = period
+    model = Pex16(prog)
+    model.cfg, model.period = check_irig_b.CFG, period
+    for w in (0b11_10_00_10_00 << 6, 0b10_00_10_10_11 << 6):
+        await push_tx(dut, w)
+        model.txf.push(w)
+    await ClockCycles(dut.clk, 1)
+
+    dut.run_req.value = 1
+    await ClockCycles(dut.clk, 1)
+    dut.run_req.value = 0
+    await ClockCycles(dut.clk, 1)
+    model.run()
+
+    edges, last = [], 0
+    for cyc in range(10 * 20 * period + 100):
+        await RisingEdge(dut.clk)
+        await Timer(1, unit="ns")
+        model.step()
+        got = tuple(int(s.value) for s in (dut.pins, dut.dirs, dut.core.osr, dut.core.x,
+                                           dut.core.y, dut.core.deadline))
+        exp = (model.pins, model.dirs, model.osr, model.x, model.y, model.deadline)
+        assert got == exp, f"cycle {cyc}: rtl(pins,dirs,osr,x,y,deadline)={got} model={exp}"
+        if got[0] & 1 != last:
+            last = got[0] & 1
+            edges.append(cyc)
+        pps = int(cyc >= 30) << check_irig_b.PPS
+        dut.pin_in.value = pps
+        model.pin_in = pps
+
+    widths = [round((b - a) / (2 * period)) for a, b in zip(edges[0::2], edges[1::2])]
+    assert widths == [8, 5, 2, 5, 2, 5, 2, 5, 5, 8]
