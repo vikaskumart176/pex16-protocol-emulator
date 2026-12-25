@@ -68,6 +68,7 @@ module tb_core ();
       .clk(clk), .rst_n(rst_n),
       .run_req(run_req), .halt_req(halt_req), .start_pc(start_pc),
       .imem_addr(imem_addr), .imem_rdata(imem_rdata),
+      .host_reg_sel(2'b0), .host_reg_wdata(16'b0), .host_reg_we(1'b0),
       .pin_in(pin_in), .pins(pins), .dirs(dirs),
       .tx_rdata(tx_rdata), .tx_empty(tx_empty), .tx_pop(tx_pop),
       .rx_wdata(rx_wdata), .rx_full(rx_full), .rx_push(rx_push),

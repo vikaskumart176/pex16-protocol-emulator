@@ -20,7 +20,9 @@ is a program, loaded over SPI after fabrication.
 | UART TX firmware + end-to-end check | **done, passing** |
 | Engine RTL (`pex_core`, `pex_imem`, `pex_fifo`) | **done** — 3/3 cocotb tests pass |
 | RTL vs golden model, cycle-by-cycle lockstep | **done, zero mismatches** |
-| Host SPI loader | next |
+| **SPI host loader** (`pex_host`) | **done** — load, readback, run, halt |
+| **Top-level integration** | **done** — engine wired to real pins |
+| Top-level tests: load over SPI and run, write refused while running, program replacement | **4/4 passing** |
 | SPI / I²C firmware | next |
 | Hardening, GL sim, precheck | next |
 

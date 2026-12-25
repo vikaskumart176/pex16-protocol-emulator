@@ -6,7 +6,7 @@ SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = project.v
+PROJECT_SOURCES = project.v pex_core.v pex_imem.v pex_fifo.v pex_host.v
 
 ifneq ($(GATES),yes)
 
@@ -36,6 +36,7 @@ VERILOG_SOURCES += $(PWD)/gate_level_netlist.v
 endif
 
 # Allow sharing configuration between design and testbench via `include`:
+COMPILE_ARGS += -DSIM
 COMPILE_ARGS 		+= -I$(SRC_DIR)
 
 # Include the testbench sources:
@@ -46,4 +47,12 @@ TOPLEVEL = tb
 COCOTB_TEST_MODULES = test
 
 # include cocotb's make rules to take care of the simulator setup
+FW_SRC := $(wildcard $(PWD)/../fw/*.s)
+FW_HEX := $(patsubst $(PWD)/../fw/%.s,$(PWD)/../build/%.hex,$(FW_SRC))
+
+$(PWD)/../build/%.hex: $(PWD)/../fw/%.s
+	python3 $(PWD)/../tools/asm.py $< -o $@
+
+sim: $(FW_HEX)
+
 include $(shell cocotb-config --makefiles)/Makefile.sim

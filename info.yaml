@@ -18,39 +18,43 @@ project:
   # Don't forget to also update `PROJECT_SOURCES` in test/Makefile.
   source_files:
     - "project.v"
+    - "pex_core.v"
+    - "pex_imem.v"
+    - "pex_fifo.v"
+    - "pex_host.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
 # This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).
 pinout:
   # Inputs
-  ui[0]: ""
-  ui[1]: ""
-  ui[2]: ""
-  ui[3]: ""
-  ui[4]: ""
-  ui[5]: ""
-  ui[6]: ""
-  ui[7]: ""
+  ui[0]: "Host SCLK"
+  ui[1]: "Host MOSI"
+  ui[2]: "Host CS_N"
+  ui[3]: "RUN"
+  ui[4]: "P8 capture in"
+  ui[5]: "P9 capture in"
+  ui[6]: "P10 capture in"
+  ui[7]: "P11 capture in"
 
   # Outputs
-  uo[0]: ""
-  uo[1]: ""
-  uo[2]: ""
-  uo[3]: ""
-  uo[4]: ""
-  uo[5]: ""
-  uo[6]: ""
-  uo[7]: ""
+  uo[0]: "Host MISO"
+  uo[1]: "HALTED"
+  uo[2]: "ERROR"
+  uo[3]: "ACTIVE heartbeat"
+  uo[4]: "mirror of uio[0]"
+  uo[5]: "mirror of uio[1]"
+  uo[6]: "mirror of uio[2]"
+  uo[7]: "mirror of uio[3]"
 
   # Bidirectional pins
-  uio[0]: ""
-  uio[1]: ""
-  uio[2]: ""
-  uio[3]: ""
-  uio[4]: ""
-  uio[5]: ""
-  uio[6]: ""
-  uio[7]: ""
+  uio[0]: "Protocol pin P0 (bidir, open-drain capable)"
+  uio[1]: "Protocol pin P1 (bidir, open-drain capable)"
+  uio[2]: "Protocol pin P2 (bidir, open-drain capable)"
+  uio[3]: "Protocol pin P3 (bidir, open-drain capable)"
+  uio[4]: "Protocol pin P4 (bidir, open-drain capable)"
+  uio[5]: "Protocol pin P5 (bidir, open-drain capable)"
+  uio[6]: "Protocol pin P6 (bidir, open-drain capable)"
+  uio[7]: "Protocol pin P7 (bidir, open-drain capable)"
 
 # Do not change!
 yaml_version: 6

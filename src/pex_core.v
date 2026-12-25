@@ -30,6 +30,10 @@ module pex_core (
     output wire [8:0]  imem_addr,
     input  wire [15:0] imem_rdata,
 
+    input  wire [1:0]  host_reg_sel,
+    input  wire [15:0] host_reg_wdata,
+    input  wire        host_reg_we,
+
     input  wire [11:0] pin_in,
     output reg  [7:0]  pins,
     output reg  [7:0]  dirs,
@@ -241,6 +245,15 @@ module pex_core (
       err      <= 4'b0;
       status   <= 6'b0;
     end else begin
+      if (host_reg_we && halted) begin
+        case (host_reg_sel)
+          2'd0: period <= host_reg_wdata;
+          2'd1: cfg    <= host_reg_wdata[5:0];
+          2'd2: x      <= host_reg_wdata;
+          default: y   <= host_reg_wdata;
+        endcase
+      end
+
       if (halt_req) begin
         halted  <= 1'b1;
         priming <= 1'b0;
