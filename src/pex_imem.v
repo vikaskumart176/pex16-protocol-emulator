@@ -36,13 +36,4 @@ module pex_imem #(
     rdata <= mem[a];
   end
 
-`ifdef SIM
-  integer i;
-  initial begin
-    for (i = 0; i < DEPTH; i = i + 1)
-      mem[i] = 16'h0;
-    rdata = 16'h0;
-  end
-`endif
-
 endmodule

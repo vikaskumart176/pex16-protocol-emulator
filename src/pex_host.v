@@ -114,7 +114,9 @@ module pex_host (
 
   wire word_done = cs_active && sclk_rise && (bitcnt == 5'd15) && (state == ST_DATA);
 
-  assign imem_sel   = cs_active && ((cmd == CMD_WR_IMEM) || (cmd == CMD_RD_IMEM));
+  // halted: a refused access must not steal the address from a running engine
+  assign imem_sel   = cs_active && halted &&
+                      ((cmd == CMD_WR_IMEM) || (cmd == CMD_RD_IMEM));
   assign imem_we    = word_done && (cmd == CMD_WR_IMEM) && halted;
   assign imem_wdata = shin;
   assign tx_push    = word_done && (cmd == CMD_PUSH_TX);
@@ -145,6 +147,7 @@ module pex_host (
         state    <= ST_CMD;
         bitcnt   <= 5'b0;
         halt_req <= 1'b0;
+        miso     <= 1'b0;
       end else begin
         if (cs_start) begin
           state    <= ST_CMD;

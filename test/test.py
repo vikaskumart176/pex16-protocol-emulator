@@ -180,6 +180,38 @@ async def test_imem_write_refused_while_running(dut):
 
 
 @cocotb.test()
+async def test_refused_write_leaves_engine_running(dut):
+    """The refused write must not take the memory address away mid-frame."""
+    cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+    spi = await reset(dut)
+
+    period = 400
+    prog = load_hex("uart_tx.hex")
+    await spi.cmd(CMD_WR_IMEM, [0] + prog)
+    await spi.cmd(CMD_WR_REG, [REG_PERIOD, period])
+    await spi.cmd(CMD_PUSH_TX, [0x55])
+    trace = []
+
+    async def sampler():
+        while True:
+            await ClockCycles(dut.clk, 1)
+            await Timer(1, unit="ns")
+            oe = int(dut.uio_oe.value) & 1
+            trace.append((int(dut.uio_out.value) & 1) if oe else 1)
+
+    task = cocotb.start_soon(sampler())
+    await spi.cmd(CMD_RUN, [0])
+    await spi.cmd(CMD_WR_IMEM, [0, 0xDEAD, 0xBEEF])
+    await ClockCycles(dut.clk, period * 11)
+    task.cancel()
+
+    start = trace.index(0)
+    bits = [trace[start + period // 2 + (b + 1) * period] for b in range(9)]
+    byte = sum(b << i for i, b in enumerate(bits[:8]))
+    assert byte == 0x55 and bits[8] == 1, f"frame corrupted: {bits}"
+
+
+@cocotb.test()
 async def test_program_replacement(dut):
     """Halt, load a different program, run it -- no state leaks across."""
     cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
