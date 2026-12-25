@@ -1,0 +1,30 @@
+name: isa
+on: [push, workflow_dispatch]
+jobs:
+  isa:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: pip install pyyaml
+      - name: Generated files must match isa/pex16.yaml
+        run: python3 tools/gen_isa.py --check
+      - name: Assemble all firmware
+        run: |
+          for f in fw/*.s; do python3 tools/asm.py "$f" -o "build/$(basename "$f" .s).hex"; done
+      - name: Protocol check on the golden model
+        run: python3 tools/check_uart.py
+
+      - name: Install iverilog
+        run: sudo apt-get update && sudo apt-get install -y iverilog
+
+      - name: Install cocotb
+        run: pip install -r test/requirements.txt
+
+      - name: Engine RTL vs golden model (lockstep)
+        run: |
+          cd test
+          make -f Makefile.core -B
+          python -m cocotb_tools.check_results results.xml

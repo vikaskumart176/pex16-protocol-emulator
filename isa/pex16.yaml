@@ -1,0 +1,124 @@
+# PEX-16 instruction set — the single source of truth.
+#
+# tools/gen_isa.py generates from this file:
+#   src/pex_isa.vh      Verilog localparams for the decoder
+#   tools/isa_tables.py opcode tables for the assembler and the golden model
+#   docs/isa.md         the human-readable reference
+#
+# Nothing downstream hardcodes an opcode. If the assembler and the decoder ever
+# disagree, it is because something here was edited without regenerating.
+
+meta:
+  name: PEX-16
+  instruction_bits: 16
+  pc_bits: 9
+  imem_depth: 512
+  datapath_bits: 16
+
+# Instruction word layout
+#
+#  15 14 13 | 12 11 10 | 9 8 7 6 5 4 3 2 1 0
+#  +--------+----------+---------------------+
+#  |   OP   | DLY/SIDE |       OPERAND       |
+#  +--------+----------+---------------------+
+#
+#  cfg.side_en = 0 : [12:10] = DLY, 0..7 idle cycles after the effect
+#  cfg.side_en = 1 : [12:11] = DLY, 0..3 ; [10] = SIDE bit driven on the side-set pin
+fields:
+  op:      {hi: 15, lo: 13}
+  dly3:    {hi: 12, lo: 10}
+  dly2:    {hi: 12, lo: 11}
+  side:    {hi: 10, lo: 10}
+  operand: {hi: 9,  lo: 0}
+
+opcodes:
+  SET:  0
+  WAIT: 1
+  OUT:  2
+  IN:   3
+  JMP:  4
+  MOV:  5
+  ALU:  6
+  SYS:  7
+
+# Destination encoding shared by SET / OUT, and the MOV/IN register space.
+dest2:
+  PINS: 0
+  DIRS: 1
+  X:    2
+  Y:    3
+
+movreg:
+  PINS: 0
+  DIRS: 1
+  X:    2
+  Y:    3
+  OSR:  4
+  ISR:  5
+  T:    6
+  ZERO: 7        # reads as 0, writes are discarded
+
+transform:
+  none: 0
+  inv:  1
+  rev:  2
+
+wait_mode:
+  PIN:  0
+  TIME: 1
+
+# NOTE on loop counts: xnz/ynz test-then-decrement, so a loop written as
+#   SET X, n / body / JMP xnz, body
+# executes the body n+1 times. Load n-1 for n iterations (SET X, 7 -> 8 bits).
+# Same convention as the RP2040 PIO.
+jmp_cond:
+  always:  0
+  xz:      1     # X == 0
+  xnz:     2     # X != 0, then X--  (body runs X+1 times)
+  yz:      3     # Y == 0
+  ynz:     4     # Y != 0, then Y--  (body runs Y+1 times)
+  pin:     5     # pin_sync[cfg.pinsel] == 1
+  osrne:   6     # OSR not empty
+  zf:      7     # zero flag from the last ALU op
+
+alu_func:
+  ADD: 0
+  SUB: 1
+  AND: 2
+  OR:  3
+  XOR: 4
+  SHL: 5
+  SHR: 6
+  CMP: 7         # SUB that writes flags only
+
+sys_subop:
+  PUSH:   0      # ISR -> RX FIFO, clear ISR
+  PULL:   1      # OSR <- TX FIFO
+  SETPER: 2      # PERIOD <- X
+  SYNC:   3      # DEADLINE <- T + PERIOD, clear OVR
+  SETCFG: 4      # CFG <- imm6
+  STATUS: 5      # host-visible status <- imm6
+  HALT:   6
+  NOP:    7
+
+# CFG register bit assignment (written by SYS SETCFG imm6)
+cfg_bits:
+  pinsel:    {hi: 2, lo: 0}   # pin index for WAIT PIN / JMP pin / side-set
+  side_en:   {hi: 3, lo: 3}
+  side_tgt:  {hi: 4, lo: 4}   # 0 = side-set writes PINS, 1 = writes DIRS
+  shift_dir: {hi: 5, lo: 5}   # 0 = shift right (LSB first), 1 = shift left (MSB first)
+
+# Instruction reference. `syntax` drives the assembler; `cycles` is the retire
+# cost before DLY is added. Every opcode is defined and every subop allocated,
+# so there is no illegal-instruction space: reserved operand bits are ignored.
+instructions:
+  - {mnemonic: SET,    form: "SET <dest2>, <imm8>",      cycles: 1, stalls: false}
+  - {mnemonic: WAIT,   form: "WAIT PIN <pin>, <pol>",    cycles: 1, stalls: true}
+  - {mnemonic: WAITT,  form: "WAITT",                    cycles: 1, stalls: true}
+  - {mnemonic: OUT,    form: "OUT <dest2>, <count>",     cycles: 1, stalls: "autopull"}
+  - {mnemonic: IN,     form: "IN <movreg>, <count>",     cycles: 1, stalls: "autopush"}
+  - {mnemonic: JMP,    form: "JMP <cond>, <label>",      cycles: 1, stalls: false}
+  - {mnemonic: JABS,   form: "JABS <label>",             cycles: 1, stalls: false}
+  - {mnemonic: MOV,    form: "MOV <movreg>, <movreg>",   cycles: 1, stalls: false}
+  - {mnemonic: ALU,    form: "<func> <dest>, <src>",     cycles: 1, stalls: false}
+  - {mnemonic: SYS,    form: "SYS <subop>",              cycles: 1, stalls: "fifo"}

@@ -1,0 +1,17 @@
+SIM ?= icarus
+TOPLEVEL_LANG ?= verilog
+SRC_DIR = $(PWD)/../src
+VERILOG_SOURCES = $(SRC_DIR)/pex_core.v $(SRC_DIR)/pex_imem.v $(SRC_DIR)/pex_fifo.v $(PWD)/tb_core.v
+COMPILE_ARGS += -I$(SRC_DIR) -DSIM -g2012
+TOPLEVEL = tb_core
+COCOTB_TEST_MODULES = test_core
+# Firmware the tests load must exist before the simulation runs.
+FW_SRC  := $(wildcard $(PWD)/../fw/*.s)
+FW_HEX  := $(patsubst $(PWD)/../fw/%.s,$(PWD)/../build/%.hex,$(FW_SRC))
+
+$(PWD)/../build/%.hex: $(PWD)/../fw/%.s
+	python3 $(PWD)/../tools/asm.py $< -o $@
+
+sim: $(FW_HEX)
+
+include $(shell cocotb-config --makefiles)/Makefile.sim

@@ -1,0 +1,173 @@
+# Copyright (c) 2026 Vikas T
+# SPDX-License-Identifier: Apache-2.0
+"""Engine RTL vs the golden model, in lockstep.
+
+Every cycle, the RTL's architectural state is compared against tools/pexmodel.py.
+A mismatch is reported at the cycle it happens, not thousands of cycles later at
+a wrong pin.
+"""
+import pathlib
+import sys
+
+import cocotb
+from cocotb.clock import Clock
+from cocotb.triggers import ClockCycles, RisingEdge, Timer
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
+from pexmodel import Pex16  # noqa: E402
+
+CLK_NS = 16.67  # 60 MHz
+
+
+def load_hex(name):
+    p = pathlib.Path(__file__).resolve().parent.parent / "build" / name
+    return [int(w, 16) for w in p.read_text().split()]
+
+
+async def reset(dut):
+    dut.rst_n.value = 0
+    dut.run_req.value = 0
+    dut.halt_req.value = 0
+    dut.start_pc.value = 0
+    dut.pin_in.value = 0
+    dut.tx_push.value = 0
+    dut.rx_pop.value = 0
+    dut.ld_we.value = 0
+    await ClockCycles(dut.clk, 5)
+    dut.rst_n.value = 1
+    await ClockCycles(dut.clk, 2)
+
+
+async def load_program(dut, words):
+    """Backdoor load through the imem write port while the engine is halted."""
+    for addr, w in enumerate(words):
+        dut.ld_addr.value = addr
+        dut.ld_data.value = w
+        dut.ld_we.value = 1
+        await ClockCycles(dut.clk, 1)
+    dut.ld_we.value = 0
+    await ClockCycles(dut.clk, 1)
+
+
+async def push_tx(dut, value):
+    dut.tx_wdata.value = value
+    dut.tx_push.value = 1
+    await ClockCycles(dut.clk, 1)
+    dut.tx_push.value = 0
+
+
+@cocotb.test()
+async def test_reset_safe_state(dut):
+    """After reset the engine is halted and every protocol pin is high-Z."""
+    cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+    await reset(dut)
+    assert dut.halted.value == 1, "must come out of reset halted"
+    assert dut.dirs.value == 0, "DIRS must be 0 so all protocol pins are high-Z"
+    assert dut.ovr.value == 0
+    assert dut.err.value == 0
+
+
+@cocotb.test()
+async def test_uart_against_model(dut):
+    """Run uart_tx.s on the RTL and the model together, comparing every cycle."""
+    cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+    await reset(dut)
+
+    prog = load_hex("uart_tx.hex")
+    await load_program(dut, prog)
+
+    period = 16
+    dut.core.period.value = period
+    await push_tx(dut, 0x41)
+    await ClockCycles(dut.clk, 1)
+
+    model = Pex16(prog)
+    model.period = period
+    model.txf.push(0x41)
+
+    dut.start_pc.value = 0
+    dut.run_req.value = 1
+    await ClockCycles(dut.clk, 1)
+    dut.run_req.value = 0
+    # The RTL spends one extra cycle priming the registered-read memory.
+    await ClockCycles(dut.clk, 1)
+    model.run()
+
+    mismatches = []
+    edges = []
+    prev_tx = None
+
+    for cyc in range(400):
+        await RisingEdge(dut.clk)
+        await Timer(1, unit="ns")
+        model.step()
+
+        got = {
+            "pins": int(dut.pins.value),
+            "dirs": int(dut.dirs.value),
+            "x": int(dut.core.x.value),
+            "deadline": int(dut.core.deadline.value),
+            "osr": int(dut.core.osr.value),
+        }
+        exp = {
+            "pins": model.pins,
+            "dirs": model.dirs,
+            "x": model.x,
+            "deadline": model.deadline,
+            "osr": model.osr,
+        }
+        if got != exp:
+            mismatches.append((cyc, got, exp))
+            if len(mismatches) > 4:
+                break
+
+        tx = got["pins"] & 1
+        if prev_tx is not None and tx != prev_tx:
+            edges.append((cyc, tx))
+        prev_tx = tx
+
+    if mismatches:
+        lines = [f"  cycle {c}: rtl={g} model={e}" for c, g, e in mismatches]
+        raise AssertionError(
+            f"{len(mismatches)} state mismatch(es) vs the golden model:\n"
+            + "\n".join(lines)
+        )
+
+    # Every edge after the start bit must land on a whole bit period from it.
+    # Anchor on the start bit: the first falling edge out of idle-high.
+    assert len(edges) >= 3, f"expected TX activity, got edges={edges}"
+    falling = [c for c, lvl in edges if lvl == 0]
+    assert falling, f"no start bit found, edges={edges}"
+    anchor = falling[0]
+    offsets = [c - anchor for c, _ in edges if c > anchor]
+    bad = [o for o in offsets if o % period != 0]
+    assert not bad, (
+        f"bit edges not on period boundaries: offsets={offsets} "
+        f"(period={period}), offending={bad}"
+    )
+
+    dut._log.info(f"lockstep OK, {len(edges)} TX edges at offsets {offsets}, retired "
+                  f"{model.retired} instructions")
+
+
+@cocotb.test()
+async def test_halt_forces_high_z(dut):
+    """A halt mid-frame must put every protocol pin back to high-Z."""
+    cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+    await reset(dut)
+    await load_program(dut, load_hex("uart_tx.hex"))
+
+    dut.core.period.value = 16
+    await push_tx(dut, 0x55)
+    dut.run_req.value = 1
+    await ClockCycles(dut.clk, 1)
+    dut.run_req.value = 0
+    await ClockCycles(dut.clk, 20)
+    assert dut.dirs.value != 0, "engine should be driving TX by now"
+
+    dut.halt_req.value = 1
+    await ClockCycles(dut.clk, 1)
+    dut.halt_req.value = 0
+    await ClockCycles(dut.clk, 1)
+    assert dut.halted.value == 1
+    assert dut.dirs.value == 0, "halt must release every protocol pin"
