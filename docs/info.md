@@ -18,6 +18,7 @@ Firmware so far:
 | `fw/uart_rx.s` | 22 words | UART receive, 8N1, drops frames with a bad stop bit |
 | `fw/spi_master.s` | 15 words | SPI master, mode 0, full duplex, SCK = clock / 6 |
 | `fw/i2c_master.s` | 30 words | I2C master, two-byte write with ACK readback |
+| `fw/ws2812.s` | 15 words | WS2812 addressable LEDs, about 790 kbit/s |
 
 The I2C program does not support reads, repeated START or clock stretching.
 

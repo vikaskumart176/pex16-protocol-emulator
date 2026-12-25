@@ -17,15 +17,22 @@ is a program, loaded over SPI after fabrication.
 | Generator → decoder header, assembler tables, docs | **done**, with a CI drift check |
 | Assembler (`tools/asm.py`) | **done** |
 | Cycle-accurate golden model (`tools/pexmodel.py`) | **done** |
-| UART TX firmware + end-to-end check | **done, passing** |
-| Engine RTL (`pex_core`, `pex_imem`, `pex_fifo`) | **done** — 4/4 cocotb tests pass |
-| RTL vs golden model, cycle-by-cycle lockstep | **done, zero mismatches** |
-| **SPI host loader** (`pex_host`) | **done** — load, readback, run, halt |
-| **Top-level integration** | **done** — engine wired to real pins |
-| Top-level tests: load over SPI and run, write refused while running, program replacement | **4/4 passing** |
-| **SPI master firmware** (`fw/spi_master.s`) | **done** — mode 0, MSB first, full duplex |
-| I²C firmware | next |
-| Hardening, GL sim, precheck | next |
+| Engine, host loader and top level RTL | **done** |
+| RTL vs golden model, compared every clock | **done**, 7/7 core tests pass |
+| Top level, driven only through the chip's pins | **done**, 5/5 tests pass |
+| Hardening | an earlier 64-word build passed layout and Tiny Tapeout precheck; the 128-word build is in progress |
+
+| Protocol | Firmware | Words | Limits |
+|---|---|---|---|
+| UART TX, 8N1 | `fw/uart_tx.s` | 14 | |
+| UART RX, 8N1 | `fw/uart_rx.s` | 22 | |
+| SPI master, mode 0 | `fw/spi_master.s` | 15 | 10 MHz SCK |
+| I²C master | `fw/i2c_master.s` | 30 | two-byte writes; no reads, repeated START or clock stretching |
+| WS2812 LEDs | `fw/ws2812.s` | 15 | |
+
+WS2812 was added after the RTL was finished, as a test of the idea. It has no
+clock line and encodes each bit as a pulse width, unlike anything the engine was
+designed around, and it needed no hardware change.
 
 ## What is already proven
 
@@ -71,8 +78,7 @@ isa/pex16.yaml        THE source of truth for the instruction set
 tools/gen_isa.py      generates src/pex_isa.vh, tools/isa_tables.py, docs/isa.md
 tools/asm.py          assembler: .s -> .hex
 tools/pexmodel.py     cycle-accurate golden model
-tools/check_uart.py   end-to-end protocol check against the model
-tools/check_spi.py    the same for SPI — exercises side-set
+tools/check_*.py      one check per protocol, playing the device at the other end
 fw/*.s                protocol programs — the point of the chip
 src/                  synthesised RTL (every file listed in info.yaml)
 test/                 cocotb testbench, run by CI
@@ -88,9 +94,8 @@ produces firmware that works in simulation and fails in silicon.
 
 ```bash
 python3 tools/gen_isa.py                          # regenerate from the ISA
-python3 tools/asm.py fw/uart_tx.s -o build/uart_tx.hex -l
-python3 tools/asm.py fw/spi_master.s -o build/spi_master.hex
-python3 tools/check_uart.py && python3 tools/check_spi.py   # checks on the model
+for f in fw/*.s; do python3 tools/asm.py $f -o build/$(basename $f .s).hex; done
+for c in tools/check_*.py; do python3 $c; done    # checks on the model
 cd test && make -B                                # top-level RTL simulation
 make -B -f Makefile.core                          # engine lockstep vs the model
 ```

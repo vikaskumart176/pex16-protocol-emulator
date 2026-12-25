@@ -15,6 +15,7 @@ from cocotb.triggers import ClockCycles, RisingEdge, Timer
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
 import check_uart_rx  # noqa: E402
+import check_ws2812  # noqa: E402
 from check_i2c import CFG, PERIOD, Slave  # noqa: E402
 from pexmodel import Pex16  # noqa: E402
 
@@ -323,3 +324,41 @@ async def test_uart_rx_against_model(dut):
 
     assert list(model.rxf.q) == [0x41, 0xB2]
     assert int(dut.rxf.cnt.value) == 2
+
+
+@cocotb.test()
+async def test_ws2812_against_model(dut):
+    """Two words in lockstep, then read the colours back off the RTL's pin."""
+    cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+    await reset(dut)
+
+    prog = load_hex("ws2812.hex")
+    await load_program(dut, prog)
+    dut.core.period.value = check_ws2812.PERIOD
+    model = Pex16(prog)
+    model.period = check_ws2812.PERIOD
+    words = [0xA57E, 0x12C3]
+    for w in words:
+        await push_tx(dut, w)
+        model.txf.push(w)
+    await ClockCycles(dut.clk, 1)
+
+    dut.run_req.value = 1
+    await ClockCycles(dut.clk, 1)
+    dut.run_req.value = 0
+    await ClockCycles(dut.clk, 1)
+    model.run()
+
+    trace = []
+    for cyc in range(2600):
+        await RisingEdge(dut.clk)
+        await Timer(1, unit="ns")
+        model.step()
+        got = tuple(int(s.value) for s in (dut.pins, dut.dirs, dut.core.osr,
+                                           dut.core.x, dut.core.deadline))
+        exp = (model.pins, model.dirs, model.osr, model.x, model.deadline)
+        assert got == exp, f"cycle {cyc}: rtl(pins,dirs,osr,x,deadline)={got} model={exp}"
+        trace.append(got[0] & got[1] & 1)
+
+    bits = [int(high > 500) for high, _ in check_ws2812.pulses(trace)]
+    assert int("".join(map(str, bits)), 2) == words[0] << 16 | words[1]
