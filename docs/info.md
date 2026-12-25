@@ -15,7 +15,8 @@ Firmware so far:
 | Program | Size | What it does |
 |---|---|---|
 | `fw/uart_tx.s` | 14 words | UART transmit, 8N1 |
-| `fw/spi_master.s` | 14 words | SPI master, mode 0, full duplex, SCK = clock / 3 |
+| `fw/uart_rx.s` | 22 words | UART receive, 8N1, drops frames with a bad stop bit |
+| `fw/spi_master.s` | 15 words | SPI master, mode 0, full duplex, SCK = clock / 6 |
 | `fw/i2c_master.s` | 30 words | I2C master, two-byte write with ACK readback |
 
 The I2C program does not support reads, repeated START or clock stretching.
@@ -55,7 +56,7 @@ This sends the letter `A` over UART at 115200 baud from `uio[0]`, with a 60 MHz 
 
 Each further word pushed with `0x07` sends another character.
 
-The SPI and I2C programs also need `CFG` set before running: `0x00A9` for SPI and `0x0039` for I2C.
+The UART receive, SPI and I2C programs also need `CFG` set before running: `0x0041` for UART receive, `0x00A9` for SPI and `0x0039` for I2C.
 
 To run the simulations, use `make -B` in `test/`, and `make -B -f Makefile.core` for the comparison against the model.
 

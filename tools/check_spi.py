@@ -1,96 +1,79 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Vikas T, SreeHarsha MS
 # SPDX-License-Identifier: Apache-2.0
-"""Run spi_master on the golden model and decode its pins as an SPI slave would.
-
-This is the check that exercises side-set: SCK is produced entirely as a
-side-effect of the OUT/IN/JMP instructions, so if side-set were to overwrite an
-instruction's own pin write (or vice versa) the decoded byte would be wrong.
-"""
+"""Run spi_master on the golden model against a mode 0 slave, both directions."""
 import pathlib
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from pexmodel import Pex16, load_hex  # noqa: E402
 
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 MOSI, SCK, MISO, CS_N = 0, 1, 2, 3
 CFG = 0x0A9     # pinsel=1, side_en=1, side_tgt=0, shift_dir=1, in_base=2
 
 
-def run(tx_bytes, miso_bits, max_cycles=4000):
-    hexf = pathlib.Path(__file__).parent.parent / "build/spi_master.hex"
+def run(hexf, send, reply, lag=0, cycles=1500):
+    """lag = extra clocks before the slave's MISO change reaches the chip."""
     m = Pex16(load_hex(hexf))
     m.cfg = CFG
-    for b in tx_bytes:
-        m.txf.push(b)
     m.run()
+    send, reply = list(send), list(reply)
+    miso = [0] * (lag + 1)
+    slave_got, master_got = [], []
+    old_cs, old_sck = 1, 0
+    out_sr = in_sr = n = selects = 0
+    clock_ok = True
 
-    samples = []            # (cs_n, sck, mosi) as a slave would see them
-    miso_idx = 0
-    prev_sck = 0
-    for _ in range(max_cycles):
-        # Drive MISO from the pattern, advancing on each SCK rising edge.
-        bit = miso_bits[miso_idx % len(miso_bits)]
-        m.pin_in = (bit << MISO)
-        m.step()
+    for _ in range(cycles):
+        if send and not m.txf.full:
+            m.txf.push(send.pop(0))
         out, oe = m.drive()
-        drv = lambda p: (out >> p) & 1 if (oe >> p) & 1 else 1
-        sck = drv(SCK)
-        samples.append((drv(CS_N), sck, drv(MOSI)))
-        if sck and not prev_sck:
-            miso_idx += 1
-        prev_sck = sck
-    return m, samples
-
-
-def decode(samples):
-    """Recover bytes the way an SPI slave does: sample MOSI on each SCK rise,
-    MSB first, framed by CS_N low."""
-    out, cur, n, prev_sck = [], 0, 0, 0
-    for cs_n, sck, mosi in samples:
-        if cs_n:
-            cur, n, prev_sck = 0, 0, sck
-            continue
-        if sck and not prev_sck:
-            cur = (cur << 1) | mosi
+        cs = (out >> CS_N) & 1 if (oe >> CS_N) & 1 else 1
+        sck = (out >> SCK) & 1 if (oe >> SCK) & 1 else 0
+        if old_cs and not cs:
+            selects += 1
+            out_sr = reply.pop(0) if reply else 0
+            in_sr = n = 0
+        if cs and sck:
+            clock_ok = False
+        if not cs and sck and not old_sck:
+            in_sr = (in_sr << 1) | ((out >> MOSI) & 1)
             n += 1
             if n == 8:
-                out.append(cur)
-                cur, n = 0, 0
-        prev_sck = sck
-    return out
+                slave_got.append(in_sr)
+        if not cs and old_sck and not sck:
+            out_sr = (out_sr << 1) & 0xFF
+        old_cs, old_sck = cs, sck
+
+        miso = miso[1:] + [out_sr >> 7]
+        m.pin_in = miso[0] << MISO
+        m.step()
+        while not m.rxf.empty:
+            master_got.append(m.rxf.pop())
+    return slave_got, master_got, selects, clock_ok
 
 
 def main():
-    failures = 0
+    hexf = sys.argv[1] if len(sys.argv) > 1 else ROOT / "build/spi_master.hex"
+    send = [0xA5, 0x00, 0xFF, 0x5A, 0x3C]
+    reply = [0x96, 0xFF, 0x01, 0x80, 0xA5]
+    bad = 0
 
-    for payload in ([0xA5], [0x00], [0xFF], [0x5A, 0x3C]):
-        m, samples = run(payload, [0])
-        got = decode(samples)[: len(payload)]
-        ok = got == payload
-        sent_s = str([hex(b) for b in payload])
-        got_s = str([hex(b) for b in got])
-        print(f"MOSI  sent={sent_s:<22} decoded={got_s:<22} "
-              f"{'PASS' if ok else 'FAIL'}")
-        failures += 0 if ok else 1
+    def report(name, got, want):
+        nonlocal bad
+        bad += got != want
+        print(f"{name:<30} {'PASS' if got == want else f'FAIL got {got}, want {want}'}")
 
-    # SCK must be low whenever CS_N is high, or a slave sees phantom clocks.
-    m, samples = run([0xA5], [0])
-    idle_bad = [i for i, (cs, sck, _) in enumerate(samples) if cs and sck]
-    print(f"SCK idle-low while deselected: "
-          f"{'PASS' if not idle_bad else f'FAIL at {idle_bad[:5]}'}")
-    failures += 0 if not idle_bad else 1
+    for lag in (0, 1):
+        slave_got, master_got, selects, clock_ok = run(hexf, send, reply, lag)
+        report(f"MOSI, slave lag {lag}", slave_got, send)
+        report(f"MISO, slave lag {lag}", master_got, reply)
+        report(f"one CS_N pulse per byte, lag {lag}", selects, len(send))
+        report(f"SCK low while idle, lag {lag}", clock_ok, True)
 
-    # Full duplex: a constant 1 on MISO must come back as 0xFF in the RX FIFO.
-    m, _ = run([0x00], [1])
-    rx = list(m.rxf.q)
-    ok = rx and (rx[0] & 0xFF) == 0xFF
-    rx_s = str([hex(v) for v in rx[:1]])
-    print(f"MISO  all-ones -> RX FIFO {rx_s:<22} {'PASS' if ok else 'FAIL'}")
-    failures += 0 if ok else 1
-
-    print(f"\n{'ALL CHECKS PASSED' if failures == 0 else f'{failures} CHECK(S) FAILED'}")
-    return 1 if failures else 0
+    print("\nALL CHECKS PASSED" if not bad else f"\n{bad} CHECK(S) FAILED")
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":

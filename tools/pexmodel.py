@@ -92,6 +92,7 @@ class Pex16:
         self.cycle = 0
         self.retired = 0
         self.sync2 = [0, 0]
+        self.seen = 0
 
     # --- CFG accessors -------------------------------------------------
     def _cfg(self, name):
@@ -132,12 +133,13 @@ class Pex16:
 
     def _sample(self):
         """2-flop synchroniser on the input-capable pins."""
+        self.seen = self.sync2[1]       # what logic sees before this clock edge
         self.sync2[1] = self.sync2[0]
         self.sync2[0] = self.pin_state() | (self.pin_in & 0xF00)
 
     @property
     def pin_sync(self):
-        return self.sync2[1]
+        return self.seen
 
     def run(self, start_pc=0):
         self.pc = start_pc

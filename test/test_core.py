@@ -14,6 +14,7 @@ from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, RisingEdge, Timer
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
+import check_uart_rx  # noqa: E402
 from check_i2c import CFG, PERIOD, Slave  # noqa: E402
 from pexmodel import Pex16  # noqa: E402
 
@@ -210,9 +211,12 @@ async def test_spi_against_model(dut):
         await Timer(1, unit="ns")
         model.step()
 
-        got = (int(dut.pins.value), int(dut.dirs.value),
-               int(dut.core.osr.value), int(dut.core.x.value))
-        exp = (model.pins, model.dirs, model.osr, model.x)
+        got = (int(dut.pins.value), int(dut.dirs.value), int(dut.core.osr.value),
+               int(dut.core.x.value), int(dut.core.isr.value))
+        exp = (model.pins, model.dirs, model.osr, model.x, model.isr)
+        miso = (0x9D3A6 >> (cyc % 20)) & 1      # arbitrary, just has to toggle
+        dut.pin_in.value = miso << 2
+        model.pin_in = miso << 2
         if got != exp:
             mismatches.append((cyc, got, exp))
             if len(mismatches) > 3:
@@ -224,7 +228,7 @@ async def test_spi_against_model(dut):
         prev_sck = sck
 
     if mismatches:
-        lines = [f"  cycle {c}: rtl(pins,dirs,osr,x)={g} model={e}"
+        lines = [f"  cycle {c}: rtl(pins,dirs,osr,x,isr)={g} model={e}"
                  for c, g, e in mismatches]
         raise AssertionError("side-set state diverged:\n" + "\n".join(lines))
 
@@ -278,3 +282,44 @@ async def test_i2c_against_model(dut):
 
     assert slave.events == ["START", 0x50, 0xA5, "STOP"], slave.events
     assert list(model.rxf.q) == [0], "both bytes should have been ACKed"
+
+
+@cocotb.test()
+async def test_uart_rx_against_model(dut):
+    """Receive two back-to-back bytes in lockstep. Covers WAIT PIN and JMP pin."""
+    cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+    dut.pin_in.value = 2
+    await reset(dut)
+    dut.pin_in.value = 2
+
+    prog = load_hex("uart_rx.hex")
+    await load_program(dut, prog)
+    half = 16
+    dut.core.cfg.value = check_uart_rx.CFG
+    dut.core.period.value = half
+    await ClockCycles(dut.clk, 3)
+
+    model = Pex16(prog)
+    model.cfg, model.period, model.pin_in = check_uart_rx.CFG, half, 2
+    model.sync2 = [2, 2]
+
+    dut.run_req.value = 1
+    await ClockCycles(dut.clk, 1)
+    dut.run_req.value = 0
+    await ClockCycles(dut.clk, 1)
+    model.run()
+
+    bits = check_uart_rx.frame(0x41) + check_uart_rx.frame(0xB2)
+    for cyc, level in enumerate(check_uart_rx.line(bits, 2 * half)):
+        await RisingEdge(dut.clk)
+        await Timer(1, unit="ns")
+        model.step()
+        got = tuple(int(s.value) for s in (dut.dirs, dut.core.isr, dut.core.x,
+                                           dut.core.deadline))
+        exp = (model.dirs, model.isr, model.x, model.deadline)
+        assert got == exp, f"cycle {cyc}: rtl(dirs,isr,x,deadline)={got} model={exp}"
+        dut.pin_in.value = level << 1
+        model.pin_in = level << 1
+
+    assert list(model.rxf.q) == [0x41, 0xB2]
+    assert int(dut.rxf.cnt.value) == 2
