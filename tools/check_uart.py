@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) 2026 Vikas T
+# Copyright (c) 2026 Vikas T, SreeHarsha MS
 # SPDX-License-Identifier: Apache-2.0
 """Run uart_tx on the golden model and decode its TX pin as a UART receiver would.
 

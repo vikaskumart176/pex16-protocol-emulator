@@ -6,3 +6,4 @@ test/results.xml
 test/*.fst
 test/*.vcd
 runs/
+.venv/

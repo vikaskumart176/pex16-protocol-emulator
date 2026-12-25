@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) 2026 Vikas T
+# Copyright (c) 2026 Vikas T, SreeHarsha MS
 # SPDX-License-Identifier: Apache-2.0
 """PEX-16 assembler.  Usage: python3 tools/asm.py fw/uart_tx.s -o build/uart_tx.hex
 
@@ -149,6 +149,11 @@ def encode(addr, lineno, mnem, body, labels):
             n = parse_int(v, lineno)
             w = r["hi"] - r["lo"] + 1
             fits(n, w, lineno, f"CFG.{field}")
+            if r["lo"] > 5:
+                raise AsmError(
+                    f"line {lineno}: CFG.{field} is above bit 5, which SYS SETCFG "
+                    f"cannot reach. Set it from the host with WR_REG CFG."
+                )
             val |= n << r["lo"]
         fits(val, 6, lineno, "CFG value")
         operand = (T.SYS_SUBOP["SETCFG"] << 6) | val

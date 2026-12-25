@@ -12,7 +12,8 @@ meta:
   name: PEX-16
   instruction_bits: 16
   pc_bits: 9
-  imem_depth: 512
+  imem_depth: 128     # built as flip-flops; PC stays 9 bits so an SRAM-backed
+                      # 512-word memory can drop in without an ISA change
   datapath_bits: 16
 
 # Instruction word layout
@@ -101,12 +102,20 @@ sys_subop:
   HALT:   6
   NOP:    7
 
-# CFG register bit assignment (written by SYS SETCFG imm6)
+# CFG register bit assignment.
+#
+# SYS SETCFG imm6 writes bits [5:0] only -- the ones a program changes while
+# running. in_base sits above that and is set once by the host (WR_REG CFG),
+# because a program never needs to move its input window mid-flight.
+#
+# in_base exists because IN and side-set need independent pins: SPI drives
+# MOSI on P0, clocks SCK by side-set, and must sample MISO on a third pin.
 cfg_bits:
   pinsel:    {hi: 2, lo: 0}   # pin index for WAIT PIN / JMP pin / side-set
   side_en:   {hi: 3, lo: 3}
   side_tgt:  {hi: 4, lo: 4}   # 0 = side-set writes PINS, 1 = writes DIRS
   shift_dir: {hi: 5, lo: 5}   # 0 = shift right (LSB first), 1 = shift left (MSB first)
+  in_base:   {hi: 8, lo: 6}   # first pin IN samples; host-set only
 
 # Instruction reference. `syntax` drives the assembler; `cycles` is the retire
 # cost before DLY is added. Every opcode is defined and every subop allocated,

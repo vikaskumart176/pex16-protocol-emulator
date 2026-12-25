@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Vikas T
+ * Copyright (c) 2026 Vikas T, SreeHarsha MS
  * SPDX-License-Identifier: Apache-2.0
  *
  * PEX-16 host interface -- SPI slave, mode 0, MSB first.
@@ -89,7 +89,6 @@ module pex_host (
   wire cs_start  = (cs_s[2:1] == 2'b10);
   wire mosi      = mosi_s[1];
 
-
   localparam ST_CMD  = 2'd0;
   localparam ST_ARG  = 2'd1;
   localparam ST_DATA = 2'd2;
@@ -110,7 +109,6 @@ module pex_host (
   wire newcmd_has_arg = (newcmd == CMD_WR_IMEM) || (newcmd == CMD_RD_IMEM) ||
                         (newcmd == CMD_WR_REG)  || (newcmd == CMD_RUN);
 
-  // Words needed before the payload starts: an address or a register id.
   wire cmd_is_read = (cmd == CMD_RD_IMEM) || (cmd == CMD_RD_STATUS) ||
                      (cmd == CMD_POP_RX);
 
@@ -151,7 +149,7 @@ module pex_host (
         if (cs_start) begin
           state    <= ST_CMD;
           bitcnt   <= 5'b0;
-            shreg    <= 16'b0;
+          shreg    <= 16'b0;
         end
 
         if (sclk_rise) begin
@@ -174,18 +172,16 @@ module pex_host (
             ST_ARG: begin
               if (bitcnt == 5'd15) begin
                 bitcnt <= 5'b0;
-                begin
-                  case (cmd)
-                    CMD_WR_IMEM, CMD_RD_IMEM: imem_addr <= shin[8:0];
-                    CMD_WR_REG:               reg_sel   <= shin[1:0];
-                    CMD_RUN: begin
-                      start_pc <= shin[8:0];
-                      run_req  <= 1'b1;
-                    end
-                    default: ;
-                  endcase
-                  state <= ST_DATA;
-                end
+                state  <= ST_DATA;
+                case (cmd)
+                  CMD_WR_IMEM, CMD_RD_IMEM: imem_addr <= shin[8:0];
+                  CMD_WR_REG:               reg_sel   <= shin[1:0];
+                  CMD_RUN: begin
+                    start_pc <= shin[8:0];
+                    run_req  <= 1'b1;
+                  end
+                  default: ;
+                endcase
               end
             end
 
@@ -222,8 +218,14 @@ module pex_host (
             if (bitcnt == 5'd0) begin
               // Word boundary: latch the next outgoing word and drive its MSB.
               case (cmd)
-                CMD_RD_IMEM:   begin txreg <= {imem_rdata[14:0], 1'b0}; miso <= imem_rdata[15]; end
-                CMD_RD_STATUS: begin txreg <= {status_in[14:0], 1'b0};  miso <= status_in[15];  end
+                CMD_RD_IMEM: begin
+                  txreg <= {imem_rdata[14:0], 1'b0};
+                  miso  <= imem_rdata[15];
+                end
+                CMD_RD_STATUS: begin
+                  txreg <= {status_in[14:0], 1'b0};
+                  miso  <= status_in[15];
+                end
                 default: begin
                   txreg <= rx_empty ? 16'hFFFE : {rx_rdata[14:0], 1'b0};
                   miso  <= rx_empty ? 1'b1 : rx_rdata[15];
@@ -240,7 +242,5 @@ module pex_host (
       end
     end
   end
-
-
 
 endmodule

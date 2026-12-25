@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Vikas T
+# Copyright (c) 2026 Vikas T, SreeHarsha MS
 # SPDX-License-Identifier: Apache-2.0
 """Engine RTL vs the golden model, in lockstep.
 
@@ -171,3 +171,61 @@ async def test_halt_forces_high_z(dut):
     await ClockCycles(dut.clk, 1)
     assert dut.halted.value == 1
     assert dut.dirs.value == 0, "halt must release every protocol pin"
+
+
+@cocotb.test()
+async def test_spi_against_model(dut):
+    """Run spi_master.s in lockstep. SCK comes entirely from side-set, so this
+    catches a side-set that clobbers (or is clobbered by) an instruction's own
+    pin write -- which the UART program cannot detect, as it never uses it."""
+    cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+    await reset(dut)
+
+    prog = load_hex("spi_master.hex")
+    await load_program(dut, prog)
+
+    cfg = 0x0A9          # pinsel=1, side_en=1, shift_dir=1, in_base=2
+    dut.core.cfg.value = cfg
+    await push_tx(dut, 0xA5)
+    await ClockCycles(dut.clk, 1)
+
+    model = Pex16(prog)
+    model.cfg = cfg
+    model.txf.push(0xA5)
+
+    dut.start_pc.value = 0
+    dut.run_req.value = 1
+    await ClockCycles(dut.clk, 1)
+    dut.run_req.value = 0
+    await ClockCycles(dut.clk, 1)
+    model.run()
+
+    sck_edges = 0
+    prev_sck = 0
+    mismatches = []
+
+    for cyc in range(300):
+        await RisingEdge(dut.clk)
+        await Timer(1, unit="ns")
+        model.step()
+
+        got = (int(dut.pins.value), int(dut.dirs.value),
+               int(dut.core.osr.value), int(dut.core.x.value))
+        exp = (model.pins, model.dirs, model.osr, model.x)
+        if got != exp:
+            mismatches.append((cyc, got, exp))
+            if len(mismatches) > 3:
+                break
+
+        sck = (got[0] >> 1) & 1
+        if sck and not prev_sck:
+            sck_edges += 1
+        prev_sck = sck
+
+    if mismatches:
+        lines = [f"  cycle {c}: rtl(pins,dirs,osr,x)={g} model={e}"
+                 for c, g, e in mismatches]
+        raise AssertionError("side-set state diverged:\n" + "\n".join(lines))
+
+    assert sck_edges >= 8, f"expected at least 8 SCK rising edges, saw {sck_edges}"
+    dut._log.info(f"SPI lockstep OK, {sck_edges} SCK edges")

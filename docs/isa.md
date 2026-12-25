@@ -3,7 +3,7 @@
 # PEX-16 instruction set reference
 
 - Instruction width: **16 bits**, one word, one cycle
-- Program counter: **9 bits** (512 instructions)
+- Program counter: **9 bits** (128 instructions)
 - Datapath: **16 bits**
 
 ## Instruction word
@@ -121,6 +121,7 @@ needs long intervals uses `PERIOD`/`WAITT` instead and keeps the full range.
 | `[3]` | `side_en` | 1 enables side-set (costs delay range) |
 | `[4]` | `side_tgt` | 0 = side-set writes `PINS`, 1 = writes `DIRS` (open-drain) |
 | `[5]` | `shift_dir` | 0 = shift right (LSB first), 1 = shift left (MSB first) |
+| `[8:6]` | `in_base` | first pin `IN PINS` samples; host-set, so IN, OUT and side-set can use independent pins |
 
 ## Instruction summary
 

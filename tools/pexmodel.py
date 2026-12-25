@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) 2026 Vikas T
+# Copyright (c) 2026 Vikas T, SreeHarsha MS
 # SPDX-License-Identifier: Apache-2.0
 """Cycle-accurate golden model of the PEX-16 engine.
 
@@ -114,6 +114,10 @@ class Pex16:
     @property
     def shift_dir(self):
         return self._cfg("shift_dir")
+
+    @property
+    def in_base(self):
+        return self._cfg("in_base")
 
     # --- external pin view ---------------------------------------------
     def drive(self):
@@ -253,7 +257,8 @@ class Pex16:
         elif name == "IN":
             n = (operand & 0x1F) + 1
             src = (operand >> 8) & 0x3
-            val = self.pin_sync if src == 0 else self._read_reg(_sel_dest(src))
+            val = (self.pin_sync >> self.in_base) if src == 0 \
+                else self._read_reg(_sel_dest(src))
             bits = val & ((1 << n) - 1)
             if self.shift_dir:
                 self.isr = ((self.isr << n) | bits) & MASK16
@@ -328,7 +333,8 @@ class Pex16:
                     self.deadline = (self.t + self.period) & MASK16
                     self.ovr = False
                 elif sname == "SETCFG":
-                    self.cfg = imm
+                    # SETCFG reaches only the low six bits; in_base is host-set.
+                    self.cfg = (self.cfg & ~0x3F) | imm
                 elif sname == "STATUS":
                     self.status = imm
                 elif sname == "HALT":

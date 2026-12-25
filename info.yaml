@@ -1,7 +1,7 @@
 # Tiny Tapeout project information
 project:
   title:        "PEX-16 Protocol Emulator"      # Project title
-  author:       "Vikas T"      # Your name
+  author:       "Vikas T, SreeHarsha MS"      # Your name
   discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
   description:  "Reprogrammable protocol emulator: a 16-bit time-triggered pin engine for UART, SPI, I2C and more"      # One line description of what your project does
   language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc

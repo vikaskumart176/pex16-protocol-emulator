@@ -14,8 +14,10 @@ jobs:
       - name: Assemble all firmware
         run: |
           for f in fw/*.s; do python3 tools/asm.py "$f" -o "build/$(basename "$f" .s).hex"; done
-      - name: Protocol check on the golden model
-        run: python3 tools/check_uart.py
+      - name: Protocol checks on the golden model
+        run: |
+          python3 tools/check_uart.py
+          python3 tools/check_spi.py
 
       - name: Install iverilog
         run: sudo apt-get update && sudo apt-get install -y iverilog

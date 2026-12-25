@@ -1,6 +1,6 @@
 /*
  * PEX-16 instruction memory.
- * Copyright (c) 2026 Vikas T
+ * Copyright (c) 2026 Vikas T, SreeHarsha MS
  * SPDX-License-Identifier: Apache-2.0
  *
  * Registered read: the address is presented combinationally and the word

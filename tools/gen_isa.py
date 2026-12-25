@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) 2026 Vikas T
+# Copyright (c) 2026 Vikas T, SreeHarsha MS
 # SPDX-License-Identifier: Apache-2.0
 """Generate the decoder header, assembler tables and ISA docs from isa/pex16.yaml.
 
@@ -148,6 +148,8 @@ def gen_docs(isa):
         "side_en": "1 enables side-set (costs delay range)",
         "side_tgt": "0 = side-set writes `PINS`, 1 = writes `DIRS` (open-drain)",
         "shift_dir": "0 = shift right (LSB first), 1 = shift left (MSB first)",
+        "in_base": "first pin `IN PINS` samples; host-set, so IN, OUT and "
+                   "side-set can use independent pins",
     }
     for name, r in isa["cfg_bits"].items():
         rng = f"{r['hi']}:{r['lo']}" if r["hi"] != r["lo"] else f"{r['lo']}"

@@ -1,20 +1,12 @@
 /*
  * PEX-16 execution engine.
- * Copyright (c) 2026 Vikas T
+ * Copyright (c) 2026 Vikas T, SreeHarsha MS
  * SPDX-License-Identifier: Apache-2.0
  *
- * One 16-bit instruction retires per clock, plus 0-7 idle cycles from the
- * per-instruction delay field. Timing contract, matched cycle for cycle by
- * tools/pexmodel.py:
- *
- *   - DLY idles AFTER the effect, so outputs hold their new value through it.
- *   - While stalled, T keeps counting, outputs hold, inputs keep being sampled.
- *   - WAITT does DEADLINE += PERIOD, never T + PERIOD, so a body that runs long
- *     cannot shift the following bit edges.
- *   - If T has already passed DEADLINE, WAITT falls through and sets OVR.
- *
- * The instruction memory has a registered read, so imem_addr is driven with the
- * NEXT pc: the word for pc_k was requested in cycle k-1 and is on imem_rdata now.
+ * One instruction per clock plus 0-7 delay cycles. WAITT adds PERIOD to
+ * DEADLINE rather than to T, so a long loop body cannot drag the following
+ * bit edges; an overrun sets OVR instead. Matched cycle-for-cycle by
+ * tools/pexmodel.py.
  */
 
 `default_nettype none
@@ -59,7 +51,7 @@ module pex_core (
   reg [15:0] osr, isr;
   reg [4:0]  osr_cnt, isr_cnt;
   reg [15:0] t, deadline, period;
-  reg [5:0]  cfg;
+  reg [8:0]  cfg;
   reg        zf, cf;
   reg [2:0]  dly_left;
   reg        priming;
@@ -70,6 +62,7 @@ module pex_core (
   wire       cfg_side_en  = cfg[PEX_CFG_SIDE_EN];
   wire       cfg_side_tgt = cfg[PEX_CFG_SIDE_TGT];
   wire       cfg_shift_l  = cfg[PEX_CFG_SHIFT_DIR];
+  wire [2:0] cfg_in_base  = cfg[PEX_CFG_IN_BASE_HI:PEX_CFG_IN_BASE_LO];
 
   wire [15:0] insn   = imem_rdata;
   wire [2:0]  op     = insn[15:13];
@@ -77,11 +70,9 @@ module pex_core (
   wire [2:0]  dly    = cfg_side_en ? {1'b0, insn[12:11]} : insn[12:10];
   wire        side   = insn[10];
 
-  // What each pin reads back: our driven value where we drive, else the pad.
   wire [7:0]  pin_rd = (pins & dirs) | (pin_in[7:0] & ~dirs);
   wire [11:0] pin_sync = sync1;
 
-  // --- operand slices -------------------------------------------------
   wire [1:0] f_dest2 = operand[9:8];
   wire [7:0] f_imm8  = operand[7:0];
   wire [4:0] f_cnt   = operand[4:0];
@@ -104,20 +95,6 @@ module pex_core (
 
   wire [4:0] shift_n = f_cnt + 5'd1;
 
-  // --- register read port ---------------------------------------------
-  function [15:0] reg_rd(input [2:0] sel);
-    case (sel)
-      PEX_REG_PINS: reg_rd = {8'b0, pins};
-      PEX_REG_DIRS: reg_rd = {8'b0, dirs};
-      PEX_REG_X:    reg_rd = x;
-      PEX_REG_Y:    reg_rd = y;
-      PEX_REG_OSR:  reg_rd = osr;
-      PEX_REG_ISR:  reg_rd = isr;
-      PEX_REG_T:    reg_rd = t;
-      default:      reg_rd = 16'b0;
-    endcase
-  endfunction
-
   function [15:0] bitrev(input [15:0] v);
     integer i;
     begin
@@ -126,7 +103,6 @@ module pex_core (
     end
   endfunction
 
-  // --- ALU --------------------------------------------------------------
   wire [15:0] alu_a = f_adst ? y : x;
   wire [15:0] alu_b = f_asrc ? (f_aimm[0] ? y : x) : {11'b0, f_aimm};
   reg  [16:0] alu_r;
@@ -143,7 +119,6 @@ module pex_core (
     endcase
   end
 
-  // --- branch conditions -------------------------------------------------
   reg cond_met;
   always @* begin
     case (f_cond)
@@ -158,13 +133,12 @@ module pex_core (
     endcase
   end
 
-  // --- stall detection ----------------------------------------------------
   wire is_wait  = (op == PEX_OP_WAIT);
   wire is_waitt = is_wait && (f_wmode == PEX_WM_TIME);
   wire is_wpin  = is_wait && (f_wmode == PEX_WM_PIN);
   wire is_sys   = (op == PEX_OP_SYS) && !f_jabs;
 
-  // 16-bit wrap-aware "t has not yet reached deadline"
+  // wrap-aware: t has not yet reached deadline
   wire [15:0] to_go = deadline - t;
   wire        before_deadline = (to_go != 16'b0) && !to_go[15];
 
@@ -176,7 +150,6 @@ module pex_core (
 
   wire executing = !halted && !priming && (dly_left == 3'b0) && !stalled;
 
-  // --- next pc -------------------------------------------------------------
   wire [8:0] pc_inc  = pc + 9'd1;
   wire [8:0] pc_br   = pc_inc + {{2{f_off[6]}}, f_off};
   reg  [8:0] pc_next;
@@ -191,34 +164,62 @@ module pex_core (
       pc_next = pc_inc;
   end
 
-  // Address the memory a cycle early: the word for pc_k was asked for in k-1.
+  // addressed a cycle early: pc_k's word was requested in cycle k-1
   assign imem_addr = priming ? start_pc : pc_next;
   assign t_out     = t;
   assign rx_wdata  = isr;
 
-  // Combinational, so the FIFO advances on the same edge the instruction retires.
+  // combinational so the FIFO advances on the retiring edge
   assign tx_pop  = executing && is_sys && (f_sub == PEX_SYS_PULL);
   assign rx_push = executing && is_sys && (f_sub == PEX_SYS_PUSH);
 
-  // --- shift results --------------------------------------------------------
   wire [16:0] shift_mask17 = (17'd1 << shift_n) - 17'd1;
   wire [15:0] shift_mask   = shift_mask17[15:0];
   wire [15:0] osr_bits = cfg_shift_l ? (osr >> (16 - shift_n)) : (osr & shift_mask);
   wire [15:0] osr_next = cfg_shift_l ? (osr << shift_n) : (osr >> shift_n);
-  wire [15:0] in_src   = (f_dest2 == PEX_DEST_PINS) ? {4'b0, pin_sync[7:0]}
-                                                    : reg_rd({1'b0, f_dest2});
+  reg [15:0] in_reg;
+  always @* begin
+    case (f_dest2)
+      PEX_DEST_DIRS: in_reg = {8'b0, dirs};
+      PEX_DEST_X:    in_reg = x;
+      PEX_DEST_Y:    in_reg = y;
+      default:       in_reg = 16'b0;
+    endcase
+  end
+
+  // IN reads a window at cfg.in_base so it needn't share a pin with OUT
+  wire [15:0] in_src = (f_dest2 == PEX_DEST_PINS)
+                         ? {4'b0, pin_sync[11:0] >> cfg_in_base}
+                         : in_reg;
   wire [15:0] in_bits  = in_src & shift_mask;
   wire [15:0] isr_next = cfg_shift_l ? ((isr << shift_n) | in_bits)
                                      : ((isr >> shift_n) | (in_bits << (16 - shift_n)));
 
-  wire [15:0] mov_src  = reg_rd(f_msrc);
+  reg [15:0] mov_src;
+  always @* begin
+    case (f_msrc)
+      PEX_REG_PINS: mov_src = {8'b0, pins};
+      PEX_REG_DIRS: mov_src = {8'b0, dirs};
+      PEX_REG_X:    mov_src = x;
+      PEX_REG_Y:    mov_src = y;
+      PEX_REG_OSR:  mov_src = osr;
+      PEX_REG_ISR:  mov_src = isr;
+      PEX_REG_T:    mov_src = t;
+      default:      mov_src = 16'b0;
+    endcase
+  end
   wire [15:0] mov_val  = (f_tr == PEX_TR_INV) ? ~mov_src
                        : (f_tr == PEX_TR_REV) ? bitrev(mov_src)
                        : mov_src;
 
   wire [7:0] side_mask = 8'b1 << cfg_pinsel;
 
+  reg [7:0] npins, ndirs;
+
   always @(posedge clk) begin
+    npins = pins;
+    ndirs = dirs;
+
     sync0 <= {pin_in[11:8], pin_rd};
     sync1 <= sync0;
 
@@ -234,8 +235,8 @@ module pex_core (
       deadline <= 16'b0;
       period   <= 16'b0;
       pins     <= 8'b0;
-      dirs     <= 8'b0;          // safe state: every protocol pin high-Z
-      cfg      <= 6'b0;
+      dirs     <= 8'b0;          // high-Z until a program drives them
+      cfg      <= 9'b0;
       zf       <= 1'b0;
       cf       <= 1'b0;
       dly_left <= 3'b0;
@@ -248,7 +249,7 @@ module pex_core (
       if (host_reg_we && halted) begin
         case (host_reg_sel)
           2'd0: period <= host_reg_wdata;
-          2'd1: cfg    <= host_reg_wdata[5:0];
+          2'd1: cfg    <= host_reg_wdata[8:0];
           2'd2: x      <= host_reg_wdata;
           default: y   <= host_reg_wdata;
         endcase
@@ -257,7 +258,7 @@ module pex_core (
       if (halt_req) begin
         halted  <= 1'b1;
         priming <= 1'b0;
-        dirs    <= 8'b0;
+        ndirs   = 8'b0;
       end else if (run_req && halted) begin
         halted   <= 1'b0;
         priming  <= 1'b1;
@@ -278,8 +279,8 @@ module pex_core (
           case (op)
             PEX_OP_SET: begin
               case (f_dest2)
-                PEX_DEST_PINS: pins <= f_imm8;
-                PEX_DEST_DIRS: dirs <= f_imm8;
+                PEX_DEST_PINS: npins = f_imm8;
+                PEX_DEST_DIRS: ndirs = f_imm8;
                 PEX_DEST_X:    x    <= {8'b0, f_imm8};
                 default:       y    <= {8'b0, f_imm8};
               endcase
@@ -302,9 +303,9 @@ module pex_core (
               osr_cnt <= (osr_cnt > shift_n) ? (osr_cnt - shift_n) : 5'b0;
               case (f_dest2)
                 PEX_DEST_PINS:
-                  pins <= (pins & ~shift_mask[7:0]) | (osr_bits[7:0] & shift_mask[7:0]);
+                  npins = (npins & ~shift_mask[7:0]) | (osr_bits[7:0] & shift_mask[7:0]);
                 PEX_DEST_DIRS:
-                  dirs <= (dirs & ~shift_mask[7:0]) | (osr_bits[7:0] & shift_mask[7:0]);
+                  ndirs = (ndirs & ~shift_mask[7:0]) | (osr_bits[7:0] & shift_mask[7:0]);
                 PEX_DEST_X: x <= osr_bits;
                 default:    y <= osr_bits;
               endcase
@@ -325,8 +326,8 @@ module pex_core (
 
             PEX_OP_MOV: begin
               case (f_mdst)
-                PEX_REG_PINS: pins <= mov_val[7:0];
-                PEX_REG_DIRS: dirs <= mov_val[7:0];
+                PEX_REG_PINS: npins = mov_val[7:0];
+                PEX_REG_DIRS: ndirs = mov_val[7:0];
                 PEX_REG_X:    x    <= mov_val;
                 PEX_REG_Y:    y    <= mov_val;
                 PEX_REG_OSR:  osr  <= mov_val;
@@ -363,11 +364,11 @@ module pex_core (
                     deadline <= t + period;
                     ovr      <= 1'b0;
                   end
-                  PEX_SYS_SETCFG: cfg    <= f_simm;
+                  PEX_SYS_SETCFG: cfg[5:0] <= f_simm;
                   PEX_SYS_STATUS: status <= f_simm;
                   PEX_SYS_HALT: begin
                     halted <= 1'b1;
-                    dirs   <= 8'b0;
+                    ndirs  = 8'b0;
                   end
                   default: ;
                 endcase
@@ -377,15 +378,18 @@ module pex_core (
             default: ;
           endcase
 
-          // side-set rides on top of whatever the instruction just wrote
+          // composes with the write above rather than replacing it
           if (cfg_side_en) begin
             if (cfg_side_tgt)
-              dirs <= side ? (dirs | side_mask) : (dirs & ~side_mask);
+              ndirs = side ? (ndirs | side_mask) : (ndirs & ~side_mask);
             else
-              pins <= side ? (pins | side_mask) : (pins & ~side_mask);
+              npins = side ? (npins | side_mask) : (npins & ~side_mask);
           end
         end
       end
+
+      pins <= npins;
+      dirs <= ndirs;
     end
   end
 

@@ -5,7 +5,7 @@
 
 localparam PEX_IW        = 16;
 localparam PEX_PC_BITS   = 9;
-localparam PEX_IMEM_DEPTH= 512;
+localparam PEX_IMEM_DEPTH= 128;
 localparam PEX_DW        = 16;
 
 // instruction field ranges
@@ -86,5 +86,7 @@ localparam PEX_CFG_PINSEL_LO = 0;
 localparam PEX_CFG_SIDE_EN = 3;
 localparam PEX_CFG_SIDE_TGT = 4;
 localparam PEX_CFG_SHIFT_DIR = 5;
+localparam PEX_CFG_IN_BASE_HI = 8;
+localparam PEX_CFG_IN_BASE_LO = 6;
 
 `endif

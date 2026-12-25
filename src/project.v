@@ -1,6 +1,6 @@
 /*
  * PEX-16 protocol emulator -- top level.
- * Copyright (c) 2026 Vikas T
+ * Copyright (c) 2026 Vikas T, SreeHarsha MS
  * SPDX-License-Identifier: Apache-2.0
  *
  * A protocol here is a program, not a hardware block. The host loads a program
@@ -61,7 +61,7 @@ module tt_um_vikaskumart176_pex16 (
   // never fetching at the same time and this mux cannot collide.
   wire [8:0] imem_addr = host_imem_sel ? host_imem_addr : core_imem_addr;
 
-  pex_imem #(.DEPTH(64), .AW(9)) u_imem (
+  pex_imem #(.DEPTH(128), .AW(9)) u_imem (
       .clk(clk), .addr(imem_addr), .wdata(host_imem_wdata),
       .we(host_imem_we), .rdata(imem_rdata)
   );
